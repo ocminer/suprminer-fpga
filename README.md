@@ -9,9 +9,10 @@ The repository includes two BC3 (triple SHA3-256) proof-of-concept releases:
 ZTEX uses USB. VU9P uses an explicitly selected, loopback-only JTAG-AXI bridge.
 A ZTEX Proxima (txid-blake2b) proof-of-concept bitstream is bundled; see
 "Proxima on ZTEX 1.15y" below. Faster images for ZTEX and other platforms are available on request.
-The host also contains Groestl, Myriad-Groestl, Blake256-8, BLAKE3 and
-txid-blake2b (Proxima) algorithm support; compatible images for those
-algorithms are not included.
+The host also contains Groestl, Myriad-Groestl, Blake256-8, BLAKE3,
+txid-blake2b (Proxima) and Poseidon2b (NOID, VU9P proof of concept, see
+"NOID (Parano1d, Poseidon2b) proof of concept") algorithm support; compatible
+images for those algorithms are not included.
 
 One program, several board families and bitstreams: the board family is picked
 with `--fpga`, the bitstream with `--bitstream`, the algorithm with `-a`. The
@@ -80,6 +81,7 @@ their meaning:
 | sha3t | vu9p | `vu9p_sha3t.bit` (not bundled) | `platform/vu9p_sha3t.c` (BS1 register map; the `--vu9p` backend remains for the published proof of concept) |
 | proxima | ztex | `ztex_proxima.bit` (bundled proof of concept, 100 MHz) | `platform/ztex_proxima.c` |
 | proxima | vu9p | `vu9p_proxima.bit` (not bundled, available on request) | `platform/vu9p_proxima.c` |
+| noid | vu9p | `vu9p_noid.bit` (proof of concept, not bundled yet) | `platform/vu9p_noid.c` |
 
 Device specs are given on the command line only: `host:port` connects to a
 bridge somebody already started, `jtag:SERIAL[:port]` makes the miner start one
@@ -227,6 +229,46 @@ of this particular quarter-rate core on the LX150 (102 and 104 MHz failed timing
 
 Faster bitstreams, for the ZTEX boards as well as for other platforms (VU9P/BCU-1525 and others), are available
 on request; the bundled image is the proof of concept. Contact the repository owner.
+
+### NOID (Parano1d, Poseidon2b) proof of concept
+
+NOID's proof of work hashes 16 GF(2^128) field elements with the Poseidon2b sponge (Poseidon2 over
+GF(2^128), x^7 S-box, 8 full and 58 partial rounds); field 10 is the 128-bit nonce. `algo/noid.c` is a
+reference in the coin's tower basis, checked by `noid_test` against the reference permutation and sponge
+vectors and against real mainnet blocks. Only fields 10 to 15 depend on the nonce, so the host computes
+the state after the first five permutations once per job and the FPGA runs the last three per nonce.
+
+The VU9P proof-of-concept image (build id `0x40ED0001`) has 3 search rings of 18 pipelined step units
+(54 units, one x^7 S-box each) at 400 MHz. A nonce needs 270 unit steps, so the expected rate is
+54 / 270 x 400 MHz = **80 MH/s per VU9P card**. The image is timing-clean in Vivado but **not yet
+validated on hardware**; run the self-test before anything else. It uses the same JTAG-AXI bridge,
+direct mode and tunable-clock registers as the Proxima images (`--vu9p-clock-table`, `--vu9p-clock`,
+`--vu9p-autotune`).
+
+The pool protocol is `parano1d-stratum-v1` (newline-delimited JSON-RPC): `mining.subscribe` returns a
+session namespace (the high 8 bytes of field 10), `mining.authorize` takes `o1<address>.<worker>`,
+`mining.notify` carries one object with the 16 fields, the per-job share target and a work domain id
+(there is no `mining.set_difficulty`), a share is `[job_id, nonce, work_domain_id]` with the full
+16-byte field 10, and `mining.pause` idles the miner until the next job. The FPGA enumerates the low
+40 bits of field 10 (ring r starts at counter r x 2^32); the host sets bits 40 to 63 (restart
+sequence and board index) and restarts each ring before its 2^32 counters run out. Every hit is
+recomputed on the host before it is submitted; a mismatch counts as a hardware error.
+
+```sh
+# program card 0 and run the built-in test: CPU known answers, the FPGA re-finding three real
+# mainnet block nonces (target 2^250, every hit and the ring-0 window checked against the host),
+# and a 2^240 batch on all rings with the measured rate
+./suprminer-fpga -a noid --fpga vu9p --device jtag:SERIAL --bitstream /path/to/noid.bit \
+    --program --selftest
+
+# mine (the address is the payout address; the worker name is free)
+./suprminer-fpga -a noid --fpga vu9p --device jtag:SERIAL \
+    -o stratum+tcp://noid.suprnova.cc:3337 -u o1YOURADDRESS.worker -p x
+```
+
+The 30-second status line shows the counter rate, verified hits, submitted shares, hardware errors and
+the image's drop counter (hits lost because the hit FIFO was full). `--tmax` is the thermal stop as for
+Proxima.
 
 ### SHA3-256t (BC3) through the register bridge
 

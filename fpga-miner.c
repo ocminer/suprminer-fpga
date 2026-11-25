@@ -80,6 +80,7 @@
 #include "algo/blake256-8.h"
 #include "algo/blake3.h"
 #include "algo/proxima.h"
+#include "algo/noid.h"
 #include "algo_table.h"
 #include "platform/vu9p_bridge.h"
 #include "platform/vu9p_driver.h"
@@ -87,6 +88,7 @@
 #include "platform/vu9p_clock.h"
 
 static int proxima_submit_append_hash(json_t *params, const struct work *work);
+static int noid_submit_append(json_t *params, const struct work *work);
 
 #ifdef WIN32
 #include "compat/winansi.h"
@@ -1507,13 +1509,15 @@ static enum upstream_submit_result submit_upstream_work(CURL *curl,
 			request = json_object();
 			params = json_array();
 			if (!request || !params ||
-			    json_array_append_new(params, json_string(rpc_user)) ||
+			    (stratum_dialect == STRATUM_NOID ?
+			        noid_submit_append(params, work) :
+			    (json_array_append_new(params, json_string(rpc_user)) ||
 			    json_array_append_new(params, json_string(work->job_id)) ||
 			    json_array_append_new(params, json_string(xnonce2str)) ||
 			    (stratum_dialect == STRATUM_PROXIMA ?
 			        proxima_submit_append_hash(params, work) :
 			        (json_array_append_new(params, json_string(ntimestr)) ||
-			         json_array_append_new(params, json_string(noncestr)))) ||
+			         json_array_append_new(params, json_string(noncestr)))))) ||
 			    json_object_set_new(request, "method",
 				    json_string("mining.submit")) ||
 			    json_object_set(request, "params", params) ||
@@ -2272,6 +2276,22 @@ static int proxima_submit_append_hash(json_t *params, const struct work *work)
 	return rc;
 }
 
+/* NOID share (parano1d-stratum-v1): [job_id, nonce (field 10, 32 hex), work_domain_id], no worker field */
+static int noid_submit_append(json_t *params, const struct work *work)
+{
+	char *noncehex;
+	int rc;
+	if (!work->job_id || !work->noid_domain[0])
+		return 1;
+	noncehex = abin2hex(work->noid_nonce, sizeof(work->noid_nonce));
+	rc = !noncehex ||
+	     json_array_append_new(params, json_string(work->job_id)) ||
+	     json_array_append_new(params, json_string(noncehex)) ||
+	     json_array_append_new(params, json_string(work->noid_domain));
+	free(noncehex);
+	return rc;
+}
+
 static WORK_MUST_CHECK enum stratum_gen_result stratum_gen_work_result(
 		struct stratum_ctx *sctx, struct work *work)
 {
@@ -2366,6 +2386,59 @@ static WORK_MUST_CHECK enum stratum_gen_result stratum_gen_work_result(
 		work->proxi_t0 = sctx->job.proxi_t0;
 		work->proxi_k = sctx->job.proxi_k;
 		work->proxi_slot = sctx->job.proxi_slot;
+		work->proxi_clean = sctx->job.clean;
+		work->connection_generation = sctx->job.connection_generation;
+		work->job_epoch = sctx->job.job_epoch;
+		memset(work->data, 0, sizeof(work->data));
+		memset(work->target, 0, sizeof(work->target));
+		memset(work->block_target, 0, sizeof(work->block_target));
+		work->dev_board = -1;
+		work->dev_fpga = -1;
+		pthread_mutex_unlock(&sctx->work_lock);
+		pthread_mutex_unlock(&sctx->sock_lock);
+		return STRATUM_GEN_READY;
+	} else if (stratum_dialect == STRATUM_NOID) {
+		/* the FPGA enumerates field 10 itself; the work carries the 16 fields, the per-job share
+		 * target, the work domain and the pool ttl.  A paused pool (mining.pause) has no work. */
+		if (!sctx->job.job_id && sctx->job.connection_generation == 0 &&
+		    sctx->job.job_epoch == 0)
+			goto waiting_for_job;
+		if (sctx->job.noid_paused)
+			goto waiting_for_job;
+		if (!stratum_transport_job_usable(&sctx->transport,
+			sctx->job.connection_generation) ||
+		    sctx->job.job_epoch == 0 ||
+		    sctx->minimum_valid_job_epoch == 0 ||
+		    sctx->job.job_epoch < sctx->minimum_valid_job_epoch ||
+		    sctx->job.job_epoch > sctx->job_epoch_counter ||
+		    !sctx->job.job_id || !sctx->job.noid_domain[0] ||
+		    sctx->xnonce1_size != NOID_PREFIX_BYTES || !sctx->xnonce1)
+			goto allocation_failed;
+		new_job_id = strdup(sctx->job.job_id);
+		new_xnonce2 = (uchar *)calloc(1, NOID_PREFIX_BYTES);
+		if (!new_job_id || !new_xnonce2)
+			goto allocation_failed;
+		free(work->job_id);
+		free(work->xnonce2);
+		free(work->proxi_prefix);
+		work->proxi_prefix = NULL;
+		work->proxi_prefix_len = 0;
+		work->job_id = new_job_id;
+		work->xnonce2 = new_xnonce2;
+		work->xnonce2_len = NOID_PREFIX_BYTES;
+		new_job_id = NULL;
+		new_xnonce2 = NULL;
+		memcpy(work->xnonce1, sctx->xnonce1, NOID_PREFIX_BYTES);
+		work->xnonce1_len = NOID_PREFIX_BYTES;
+		memcpy(work->noid_fields, sctx->job.noid_fields, sizeof(work->noid_fields));
+		memcpy(work->noid_share_target, sctx->job.noid_share_target, sizeof(work->noid_share_target));
+		memcpy(work->noid_block_target, sctx->job.noid_block_target, sizeof(work->noid_block_target));
+		memcpy(work->noid_domain, sctx->job.noid_domain, sizeof(work->noid_domain));
+		memset(work->noid_nonce, 0, sizeof(work->noid_nonce));
+		work->height = (int) sctx->job.noid_height;
+		work->proxi_ttl = sctx->job.proxi_ttl;
+		work->proxi_t0 = sctx->job.proxi_t0;
+		work->proxi_k = -1;
 		work->proxi_clean = sctx->job.clean;
 		work->connection_generation = sctx->job.connection_generation;
 		work->job_epoch = sctx->job.job_epoch;
@@ -8417,7 +8490,8 @@ static void *vu9p_driver_thread(void *userdata)
 				done_at_stat = done_total;
 				tv_stat = tv_now;
 				drv->status(dev, status, sizeof(status));
-				applog(LOG_INFO, "%s: %.2f GH/s | %s | %.1f C vccint %.3f V%s", dev->label, hps / 1e9, status, dev->temp_c,
+				applog(LOG_INFO, "%s: %.2f %s | %s | %.1f C vccint %.3f V%s", dev->label,
+				       hps >= 1e9 || hps == 0 ? hps / 1e9 : hps / 1e6, hps >= 1e9 || hps == 0 ? "GH/s" : "MH/s", status, dev->temp_c,
 				       dev->vccint_v, running ? "" : (hot ? " | thermal stop" : " | idle"));
 			}
 		}
@@ -8561,6 +8635,15 @@ int main(int argc, char *argv[]) {
 	if (opt_algo == ALGO_PROXIMA && proxi_cpu_selfcheck(opt_debug)) {
 		applog(LOG_ERR, "proxima CPU self-check failed; refusing to mine with a broken reference");
 		return 1;
+	}
+	if (opt_algo == ALGO_NOID) {
+		char msg[160];
+		int nf = noid_cpu_selfcheck(msg, sizeof(msg));
+		applog(nf ? LOG_ERR : (opt_debug ? LOG_INFO : LOG_DEBUG), "%s", msg);
+		if (nf) {
+			applog(LOG_ERR, "noid CPU self-check failed; refusing to mine with a broken reference");
+			return 1;
+		}
 	}
 	if ((opt_selftest || opt_program_only) && !rpc_url)
 		rpc_url = strdup("stratum+tcp://127.0.0.1:1");   /* selftest never connects; satisfy the URL check */

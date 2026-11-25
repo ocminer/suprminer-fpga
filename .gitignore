@@ -52,6 +52,8 @@
 !/algo/sph_types.h
 !/algo/proxima.c
 !/algo/proxima.h
+!/algo/noid.c
+!/algo/noid.h
 !/algo_table.c
 !/algo_table.h
 !/api.c
@@ -122,6 +124,7 @@
 !/odo_test.c
 !/odo_verify.c
 !/odo_verify2.c
+!/noid_test.c
 !/platform/ftdi_mpsse.c
 !/platform/ftdi_mpsse.h
 !/platform/vu9p_bridge.c
@@ -136,6 +139,7 @@
 !/platform/vu9p_clock.c
 !/platform/vu9p_clock.h
 !/platform/vu9p_proxima.c
+!/platform/vu9p_noid.c
 !/platform/vu9p_sha3t.c
 !/platform/ztex_proxima.c
 !/proof_of_concept/README.md
@@ -186,6 +190,7 @@
 !/tools/build-host.sh
 !/tools/check-public-release.py
 !/tools/test-public-release.py
+!/tools/test-noid-mock.py
 !/tools/test-vu9p-cli.py
 !/tools/test-vu9p-smoke.py
 !/tools/test-vu9p-worker.py

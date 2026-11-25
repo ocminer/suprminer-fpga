@@ -20,15 +20,19 @@ enum algos {
 	ALGO_ODO,         /* OdoCrypt - DigiByte (standard 80-byte header) */
 	ALGO_SHA3T,       /* SHA3-256t - BitcoinIII/BC3 (standard 80-byte header) */
 	ALGO_PROXIMA,     /* txid-blake2b - Proxima (prefix + 8-byte nonce, BLAKE2b-256) */
+	ALGO_NOID,        /* Poseidon2b - NOID / Parano1d (16 GF(2^128) fields, 128-bit nonce) */
 	ALGO_COUNT
 };
 
-/* How the pool talks: classic Bitcoin-style stratum, or the Proxima dialect
+/* How the pool talks: classic Bitcoin-style stratum, the Proxima dialect
  * (mining.notify carries a transaction prefix and a ttl; shares are
- * [worker, job_id, extranonce2, hash]). */
+ * [worker, job_id, extranonce2, hash]) or NOID parano1d-stratum-v1 (subscribe
+ * returns a session namespace, mining.notify is one object with the 16 PoW fields
+ * and a per-job share target; shares are [job_id, nonce, work_domain_id]). */
 enum stratum_dialect {
 	STRATUM_BTC = 0,
-	STRATUM_PROXIMA = 1
+	STRATUM_PROXIMA = 1,
+	STRATUM_NOID = 2
 };
 
 enum fpga_platform {

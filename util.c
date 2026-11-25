@@ -57,6 +57,8 @@ static bool stratum_socket_set_nonblocking(curl_socket_t sock)
 #include "tui.h"
 #include "elist.h"
 #include "stratum_job_guard.h"
+#include "algo_table.h"
+#include "algo/noid.h"
 
 extern pthread_mutex_t stats_lock;
 
@@ -1757,6 +1759,41 @@ out:
 	return false;
 }
 
+/* NOID subscribe result: {"protocol": "parano1d-stratum-v1", "nonce_bits": 64, "session_namespace": "<16 hex>"}.
+ * The session namespace is the high 8 bytes of field 10 (kept as extranonce1); the miner owns the low 64 bits. */
+static bool stratum_decode_noid_subscribe(json_t *res, uchar **xnonce1, size_t *xnonce1_size,
+	size_t *xnonce2_size)
+{
+	const char *ns = json_string_value(json_object_get(res, "session_namespace"));
+	const char *proto = json_string_value(json_object_get(res, "protocol"));
+	json_t *bits = json_object_get(res, "nonce_bits");
+	uchar *b;
+
+	*xnonce1 = NULL; *xnonce1_size = 0; *xnonce2_size = 0;
+	if (bits && (!json_is_integer(bits) || json_integer_value(bits) != 64)) {
+		applog(LOG_ERR, "NOID subscribe: nonce_bits %s not supported (expected 64)",
+		       json_is_integer(bits) ? "value" : "type");
+		return false;
+	}
+	if (!ns || strlen(ns) != 2 * NOID_PREFIX_BYTES) {
+		applog(LOG_ERR, "NOID subscribe: missing or malformed session_namespace");
+		return false;
+	}
+	b = (uchar *) malloc(NOID_PREFIX_BYTES);
+	if (!b || !hex2bin(b, ns, NOID_PREFIX_BYTES)) {
+		free(b);
+		applog(LOG_ERR, "NOID subscribe: invalid session_namespace");
+		return false;
+	}
+	if (proto && strcmp(proto, "parano1d-stratum-v1"))
+		applog(LOG_WARNING, "NOID subscribe: pool protocol %.40s (expected parano1d-stratum-v1)", proto);
+	applog(LOG_INFO, "NOID session namespace %s", ns);
+	*xnonce1 = b;
+	*xnonce1_size = NOID_PREFIX_BYTES;
+	*xnonce2_size = NOID_PREFIX_BYTES;
+	return true;
+}
+
 static bool stratum_parse_extranonce(struct stratum_ctx *sctx,
 	json_t *params, size_t pndx)
 {
@@ -2030,7 +2067,8 @@ bool stratum_subscribe(struct stratum_ctx *sctx)
 			goto attempt_failed;
 		res_val = json_object_get(val, "result");
 		err_val = json_object_get(val, "error");
-		rejected = !json_is_array(res_val) ||
+		rejected = (stratum_dialect == STRATUM_NOID ? !json_is_object(res_val) :
+			    !json_is_array(res_val)) ||
 			(err_val && !json_is_null(err_val));
 		if (rejected) {
 			if (opt_debug || attempt != 0) {
@@ -2048,10 +2086,17 @@ bool stratum_subscribe(struct stratum_ctx *sctx)
 				continue;
 			return false;
 		}
-		if (!stratum_decode_extranonce(res_val, 1, &new_xnonce1,
-			&new_xnonce1_size, &new_xnonce2_size))
-			goto attempt_failed;
-		sid = get_stratum_session_id(res_val);
+		if (stratum_dialect == STRATUM_NOID) {
+			if (!stratum_decode_noid_subscribe(res_val, &new_xnonce1,
+				&new_xnonce1_size, &new_xnonce2_size))
+				goto attempt_failed;
+			sid = NULL;
+		} else {
+			if (!stratum_decode_extranonce(res_val, 1, &new_xnonce1,
+				&new_xnonce1_size, &new_xnonce2_size))
+				goto attempt_failed;
+			sid = get_stratum_session_id(res_val);
+		}
 		if (sid) {
 			if (!stratum_string_bounded(sid, STRATUM_SESSION_ID_MAX,
 				&sid_size))
@@ -2617,6 +2662,141 @@ out:
 	return ret;
 }
 
+/* NOID dialect (parano1d-stratum-v1): mining.notify params = [{job_id, pow_fields_hex (512 hex, field 10 zero),
+ * nonce_prefix_hex, share_target_hex (LE), block_target_hex, work_domain_id, clean, expires_in_seconds, height,
+ * nonce_field_index, nonce_bits, ...}].  There is no mining.set_difficulty: every job carries its own share target.
+ * Same staging, ownership and epoch rules as the other dialects. */
+static bool noid_hex_field(const char *hex, uchar *out, size_t len)
+{
+	return hex && strlen(hex) == 2 * len && hex2bin(out, hex, len);
+}
+
+static bool stratum_notify_noid(struct stratum_ctx *sctx, json_t *params)
+{
+	struct stratum_job staged = { 0 };
+	struct stratum_job retired = { 0 };
+	json_t *job, *jv;
+	const char *job_id, *domain;
+	size_t job_id_size, domain_size, i;
+	uchar prefix[NOID_PREFIX_BYTES];
+	bool have_prefix = false, ret = false, zero = true;
+	double ttl = 0, old_diff;
+
+	job = json_array_get(params, 0);
+	if (!sctx || !json_is_array(params) || !json_is_object(job))
+		goto invalid;
+	job_id = json_string_value(json_object_get(job, "job_id"));
+	domain = json_string_value(json_object_get(job, "work_domain_id"));
+	if (!job_id || !stratum_string_bounded(job_id, STRATUM_JOB_ID_MAX, &job_id_size) || job_id_size == 0)
+		goto invalid;
+	if (!domain || !stratum_string_bounded(domain, NOID_DOMAIN_MAX, &domain_size) || domain_size == 0)
+		goto invalid;
+	if ((jv = json_object_get(job, "nonce_field_index")) && (!json_is_integer(jv) || json_integer_value(jv) != NOID_NONCE_FIELD))
+		goto invalid;
+	if ((jv = json_object_get(job, "nonce_bits")) && (!json_is_integer(jv) || json_integer_value(jv) != 64))
+		goto invalid;
+	if (!noid_hex_field(json_string_value(json_object_get(job, "pow_fields_hex")), staged.noid_fields, NOID_POW_BYTES) ||
+	    !noid_hex_field(json_string_value(json_object_get(job, "share_target_hex")), staged.noid_share_target, 32))
+		goto invalid;
+	if (json_object_get(job, "block_target_hex") &&
+	    !noid_hex_field(json_string_value(json_object_get(job, "block_target_hex")), staged.noid_block_target, 32))
+		goto invalid;
+	if (json_object_get(job, "nonce_prefix_hex")) {
+		if (!noid_hex_field(json_string_value(json_object_get(job, "nonce_prefix_hex")), prefix, NOID_PREFIX_BYTES))
+			goto invalid;
+		have_prefix = true;
+	}
+	for (i = 0; i < 32; i++) if (staged.noid_share_target[i]) zero = false;
+	if (zero)
+		goto invalid;
+	if ((jv = json_object_get(job, "expires_in_seconds")) && json_is_number(jv) && json_number_value(jv) > 0)
+		ttl = json_number_value(jv);
+	if ((jv = json_object_get(job, "height")) && json_is_integer(jv) && json_integer_value(jv) >= 0)
+		staged.noid_height = (uint64_t) json_integer_value(jv);
+	staged.job_id = (char *) malloc(job_id_size + 1);
+	if (!staged.job_id) {
+		applog(LOG_ERR, "Stratum notify: allocation failed");
+		goto out;
+	}
+	memcpy(staged.job_id, job_id, job_id_size + 1);
+	memcpy(staged.noid_domain, domain, domain_size + 1);
+	staged.proxi_ttl = ttl;
+	gettimeofday(&staged.proxi_t0, NULL);
+	staged.clean = json_is_true(json_object_get(job, "clean"));
+	staged.proxi_k = -1;
+
+	pthread_mutex_lock(&sctx->sock_lock);
+	if (!stratum_transport_can_control(&sctx->transport) ||
+	    sctx->sock == CURL_SOCKET_BAD) {
+		pthread_mutex_unlock(&sctx->sock_lock);
+		applog(LOG_ERR, "Stratum notify: inactive connection");
+		goto out;
+	}
+	pthread_mutex_lock(&sctx->work_lock);
+	if (!sctx->xnonce1 || sctx->xnonce1_size != NOID_PREFIX_BYTES) {
+		pthread_mutex_unlock(&sctx->work_lock);
+		pthread_mutex_unlock(&sctx->sock_lock);
+		applog(LOG_ERR, "Stratum notify (noid): no session namespace");
+		goto out;
+	}
+	/* field 10 = {miner's 64 bits (zero here), nonce prefix}: the pool checks the prefix against the session */
+	if (have_prefix && memcmp(prefix, sctx->xnonce1, NOID_PREFIX_BYTES))
+		applog(LOG_WARNING, "Stratum notify (noid): job nonce prefix differs from the session namespace, using the job's");
+	memset(staged.noid_fields + 16 * NOID_NONCE_FIELD, 0, 8);
+	memcpy(staged.noid_fields + 16 * NOID_NONCE_FIELD + 8, have_prefix ? prefix : sctx->xnonce1, NOID_PREFIX_BYTES);
+	staged.diff = noid_difficulty(staged.noid_share_target);
+	old_diff = sctx->job.diff;
+	staged.connection_generation = sctx->transport.generation;
+	staged.job_epoch = stratum_next_job_epoch_locked(sctx);
+	if (sctx->minimum_valid_job_epoch == 0 || staged.clean)
+		sctx->minimum_valid_job_epoch = staged.job_epoch;
+	stratum_job_detach_locked(sctx, &retired);
+	sctx->bloc_height = (uint32_t) staged.noid_height;
+	sctx->job = staged;
+	memset(&staged, 0, sizeof(staged));
+	pthread_mutex_unlock(&sctx->work_lock);
+	pthread_mutex_unlock(&sctx->sock_lock);
+	stratum_job_release(&retired);
+	stratum_work_invalidated();
+	pthread_mutex_lock(&stats_lock);
+	stratum_diff = sctx->job.diff;
+	pthread_mutex_unlock(&stats_lock);
+	if (sctx->job.diff != old_diff)
+		applog(LOG_WARNING, "Stratum difficulty set to %.4g (share target of job %.16s)", sctx->job.diff, sctx->job.job_id);
+	if (opt_debug)
+		applog(LOG_DEBUG, "Stratum notify (noid): job %s height %llu ttl %.0fs clean %d", sctx->job.job_id,
+		       (unsigned long long) sctx->job.noid_height, sctx->job.proxi_ttl, sctx->job.clean);
+	ret = true;
+	goto out;
+
+invalid:
+	applog(LOG_ERR, "Stratum notify (noid): invalid parameters");
+out:
+	stratum_job_release(&staged);
+	return ret;
+}
+
+/* mining.pause: idle until the next mining.notify (the socket stays up).  The job gets a new epoch so the
+ * board threads look again and find no work; shares already found for it stay submittable. */
+static bool stratum_pause_noid(struct stratum_ctx *sctx, json_t *params)
+{
+	const char *reason = NULL;
+	if (json_is_array(params) && json_is_object(json_array_get(params, 0)))
+		reason = json_string_value(json_object_get(json_array_get(params, 0), "reason"));
+	pthread_mutex_lock(&sctx->sock_lock);
+	pthread_mutex_lock(&sctx->work_lock);
+	if (sctx->job.job_id && !sctx->job.noid_paused) {
+		sctx->job.noid_paused = true;
+		sctx->job.job_epoch = stratum_next_job_epoch_locked(sctx);
+	}
+	pthread_mutex_unlock(&sctx->work_lock);
+	pthread_mutex_unlock(&sctx->sock_lock);
+	/* no stratum_work_invalidated(): the stratum thread would regenerate the global work, get no
+	 * work back while paused and spin instead of reading the socket; the board threads follow the epoch */
+	applog(LOG_WARNING, "pool paused mining (%.60s), idle until the next job", reason ? reason : "no reason given");
+	return true;
+}
+
 static bool stratum_notify(struct stratum_ctx *sctx, json_t *params)
 {
 	const char *job_id, *prevhash, *coinb1, *coinb2, *version, *nbits, *ntime;
@@ -3004,7 +3184,8 @@ enum stratum_method_result stratum_handle_method(struct stratum_ctx *sctx,
 	id = json_object_get(val, "id");
 
 	if (!strcasecmp(method, "mining.notify")) {
-		result = (stratum_dialect == 1 ? stratum_notify_proxima(sctx, params) :
+		result = (stratum_dialect == STRATUM_PROXIMA ? stratum_notify_proxima(sctx, params) :
+		          stratum_dialect == STRATUM_NOID ? stratum_notify_noid(sctx, params) :
 		          stratum_notify(sctx, params)) ?
 			STRATUM_METHOD_HANDLED : STRATUM_METHOD_FATAL;
 		goto out;
@@ -3012,6 +3193,17 @@ enum stratum_method_result stratum_handle_method(struct stratum_ctx *sctx,
 	if (!strcasecmp(method, "mining.set_difficulty")) {
 		result = stratum_set_difficulty(sctx, params) ?
 			STRATUM_METHOD_HANDLED : STRATUM_METHOD_FATAL;
+		goto out;
+	}
+	if (stratum_dialect == STRATUM_NOID && !strcasecmp(method, "mining.pause")) {
+		result = stratum_pause_noid(sctx, params) ?
+			STRATUM_METHOD_HANDLED : STRATUM_METHOD_FATAL;
+		goto out;
+	}
+	if (stratum_dialect == STRATUM_NOID &&
+	    (!strcasecmp(method, "mining.set_extranonce") || !strcasecmp(method, "mining.set_difficulty"))) {
+		/* not part of parano1d-stratum-v1: the namespace comes from subscribe, the target with every job */
+		result = STRATUM_METHOD_HANDLED;
 		goto out;
 	}
 	if (!strcasecmp(method, "mining.set_extranonce")) {

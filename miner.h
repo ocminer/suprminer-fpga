@@ -424,6 +424,8 @@ bool diff_to_target_checked(uint32_t *target, double diff);
 void get_currentalgo(char* buf, int sz);
 bool has_aes_ni(void);
 
+#define NOID_DOMAIN_MAX 128           /* longest accepted work_domain_id */
+
 struct work {
 	uint32_t data[48];  /* 48 words = 192 bytes, enough for Decred 180-byte header */
 	uint32_t target[8];
@@ -457,6 +459,14 @@ struct work {
 	uint32_t proxi_slot;
 	bool proxi_clean;
 	unsigned char proxi_hash[32];
+
+	/* NOID (parano1d-stratum-v1): fixed-size job data, copied with the work.  proxi_ttl/proxi_t0
+	 * carry the pool's expires_in_seconds; xnonce1 holds the 8-byte nonce prefix. */
+	unsigned char noid_fields[256];       /* 16 PoW fields, field 10 = {0 x 8, nonce prefix} */
+	unsigned char noid_share_target[32];  /* little-endian 256-bit */
+	unsigned char noid_block_target[32];
+	unsigned char noid_nonce[16];         /* solution: the full field 10 */
+	char noid_domain[129];                /* work_domain_id, at most NOID_DOMAIN_MAX characters */
 };
 #define WORK_HAS_PROXI_PREFIX 1
 
@@ -495,6 +505,14 @@ struct stratum_job {
 	double proxi_ttl;
 	struct timeval proxi_t0;
 	int proxi_k;
+
+	/* NOID dialect */
+	unsigned char noid_fields[256];
+	unsigned char noid_share_target[32];
+	unsigned char noid_block_target[32];
+	char noid_domain[129];                /* work_domain_id, at most NOID_DOMAIN_MAX characters */
+	uint64_t noid_height;
+	bool noid_paused;            /* mining.pause: no work until the next mining.notify */
 };
 
 struct stratum_ctx {

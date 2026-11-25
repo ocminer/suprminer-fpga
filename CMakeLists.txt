@@ -57,11 +57,13 @@ set(SRC_LIST fpga-miner.c
 		./platform/ftdi_mpsse.c
 		./platform/vu9p_jtag.c
 		./platform/vu9p_proxima.c
+		./platform/vu9p_noid.c
 		./platform/ztex_proxima.c
 		./platform/vu9p_sha3t.c
 		./platform/vu9p_voltage.c
 		./platform/vu9p_clock.c
 		./algo/proxima.c
+		./algo/noid.c
 		tui.c
 		util.c
 		./algo/blake256-8.c
@@ -254,6 +256,20 @@ add_executable(libvu9p_test EXCLUDE_FROM_ALL libvu9p_test.c libvu9p.c)
 target_link_libraries(libvu9p_test pthread)
 add_test(NAME vu9p_transport COMMAND libvu9p_test)
 
+# NOID Poseidon2b reference: field axioms, reference vectors, mainnet blocks and the FPGA
+# register layout.  -DNOID_TEST_DATA_DIR=<dir> with raw-headers-sample-2000.hex,
+# digests-20001-blocks.tsv and vec_ring.txt adds the long data-file check.
+add_executable(noid_test EXCLUDE_FROM_ALL noid_test.c algo/noid.c)
+target_link_libraries(noid_test pthread)
+add_test(NAME noid_reference COMMAND noid_test)
+set(NOID_TEST_DATA_DIR "" CACHE PATH "Optional directory with NOID mainnet header/digest and ring vector files")
+if(NOID_TEST_DATA_DIR)
+    add_test(NAME noid_reference_data COMMAND noid_test
+        --headers ${NOID_TEST_DATA_DIR}/raw-headers-sample-2000.hex
+        --digests ${NOID_TEST_DATA_DIR}/digests-20001-blocks.tsv
+        --ring ${NOID_TEST_DATA_DIR}/vec_ring.txt)
+endif()
+
 # Keep the existing pre-USB heartbeat option gate in the standard suite.
 add_executable(bc3_ztex_heartbeat_policy_test EXCLUDE_FROM_ALL bc3_ztex_heartbeat_policy_test.c)
 add_test(NAME bc3_ztex_heartbeat_policy COMMAND bc3_ztex_heartbeat_policy_test)
@@ -268,6 +284,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             ${PROJECT_SOURCE_DIR}/tools/test-vu9p-cli.py $<TARGET_FILE:suprminer-fpga>)
         add_test(NAME vu9p_miner_smoke COMMAND ${SUPRMINER_PYTHON3} -I -B
             ${PROJECT_SOURCE_DIR}/tools/test-vu9p-smoke.py $<TARGET_FILE:suprminer-fpga>)
+        add_test(NAME noid_vu9p_mock COMMAND ${SUPRMINER_PYTHON3} -I -B
+            ${PROJECT_SOURCE_DIR}/tools/test-noid-mock.py $<TARGET_FILE:suprminer-fpga> ${PROJECT_SOURCE_DIR})
         find_program(SUPRMINER_TCLSH NAMES tclsh)
         if(SUPRMINER_TCLSH)
             add_test(NAME vu9p_tcl_helpers COMMAND ${SUPRMINER_PYTHON3} -I -B

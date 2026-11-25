@@ -16,10 +16,11 @@ const struct algo_info algo_table[ALGO_COUNT] = {
 	[ALGO_ODO]       = { "odo",       "OdoCrypt (DGB)",           STRATUM_BTC,     "odo_dgb.bit",           NULL, NULL,                 NULL,                 76, 19, false, true },
 	[ALGO_SHA3T]     = { "sha3t",     "SHA3-256t (BC3)",          STRATUM_BTC,     "ztex_sha3.bit",         "vu9p_sha3t.bit",    &vu9p_sha3t_driver,   NULL,                 80, 19, false, true },
 	[ALGO_PROXIMA]   = { "proxima",   "txid-blake2b (Proxima)",   STRATUM_PROXIMA, "ztex_proxima.bit",      "vu9p_proxima.bit",  &vu9p_proxima_driver, &ztex_proxima_driver, 80, 19, false, false },
+	[ALGO_NOID]      = { "noid",      "Poseidon2b (NOID)",        STRATUM_NOID,    NULL,                    "vu9p_noid.bit",     &vu9p_noid_driver,    NULL,                 80, 19, false, false },
 };
 
 const char *algo_names[] = {
-	"dmd-gr", "groestl", "myr-gr", "blakecoin", "vcash", "blake3", "odo", "sha3t", "proxima", "\0"
+	"dmd-gr", "groestl", "myr-gr", "blakecoin", "vcash", "blake3", "odo", "sha3t", "proxima", "noid", "\0"
 };
 
 const char *fpga_platform_names[] = { "none", "ztex", "vu9p", NULL };
