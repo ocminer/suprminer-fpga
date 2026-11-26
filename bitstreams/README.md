@@ -1,6 +1,6 @@
 # Bitstreams
 
-Bitstream files are not committed (see .gitignore). Default names per algorithm and platform
+Apart from the bundled proof-of-concept images, bitstream files are not committed (see .gitignore). Default names per algorithm and platform
 are listed in `algo_table.c`; any file can be used with `--bitstream <path>`.
 
 | Platform | Algorithm | Default file | Notes |
@@ -14,7 +14,7 @@ are listed in `algo_table.c`; any file can be used with `--bitstream <path>`.
 | ztex | proxima | ztex_proxima.bit | bundled proof of concept: XC6SLX150, 1 core, 100 MHz, 25 MH/s per FPGA (see README) |
 | vu9p | proxima | vu9p_proxima.bit | not bundled (available on request) |
 | vu9p | sha3t | vu9p_sha3t.bit | not bundled |
-| vu9p | noid | vu9p_noid.bit | proof of concept (3 x 18 step units, 400 MHz, ~80 MH/s), not bundled yet; hardware validation pending |
+| vu9p | noid | vu9p_noid.bit | bundled proof of concept: XCVU9P, 72 step units, build id 0x40ED0005, 106.7 MH/s at the 400 MHz default clock, about 120 MH/s tuned (see README) |
 
 A VU9P bitstream must expose one JTAG-AXI master (hw_axi) with the register map its driver in
 `platform/` expects; the build id register identifies the family (proxima: 0x50B2Bxxx at 0x220, noid: 0x40EDxxxx at 0x220).

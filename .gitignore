@@ -89,6 +89,7 @@
 !/bitstreams/README.md
 !/bitstreams/ztex_ufm1_15y1.bin
 !/bitstreams/ztex_proxima.bit
+!/bitstreams/vu9p_noid.bit
 !/byte_order_test.c
 !/compat.h
 !/compat/jansson/CMakeLists.txt

@@ -2,7 +2,7 @@
  *
  * The image holds NUM_RINGS search rings of RING_LEN pipelined step units each; one nonce takes
  * 270 unit steps (the three permutations after the host midstate), so a card does
- * units / 270 * f nonces per second (54 units at 400 MHz: 80 MH/s).
+ * units / 270 * f nonces per second (72 units at 400 MHz: 106.7 MH/s). Rings may differ in length.
  *
  * Register map (byte addresses, 32-bit words; job registers are written with run = 0 only):
  *   0x000..0x03C  W  ms[16]     state after permutation 5 with field 10 (low 40 bits zero) and field 11
@@ -108,7 +108,7 @@ static int nd_open(struct vu9p_dev *d)
 		applog(LOG_ERR, "%s: FEATURES %08x: not a NOID image (bit 4 missing)", d->label, feat);
 		free(s); return -1;
 	}
-	if (s->rings == 0 || s->rings > MAX_RINGS || s->ring_len == 0 || s->ring_len > 90 || s->units != s->rings * s->ring_len) {
+	if (s->rings == 0 || s->rings > MAX_RINGS || s->ring_len == 0 || s->ring_len > 90 || s->units > s->rings * s->ring_len || s->units < s->rings) {	/* rings may differ in length: ring_len is the longest */
 		applog(LOG_ERR, "%s: implausible image geometry: %u rings x %u units, %u units total", d->label, s->rings,
 		       s->ring_len, s->units);
 		free(s); return -1;
@@ -120,8 +120,8 @@ static int nd_open(struct vu9p_dev *d)
 	s->tune_pos = -1;
 	d->algo_state = s;
 	if ((feat & VU9P_FEAT_TUNE) && clock_open(d)) { d->algo_state = NULL; free(s); return -1; }
-	applog(LOG_INFO, "%s: noid Poseidon2b bitstream %08x: %u rings x %u step units at %.1f MHz, nominal %.1f MH/s%s",
-	       d->label, d->build_id, s->rings, s->ring_len, s->core_khz / 1000.0,
+	applog(LOG_INFO, "%s: noid Poseidon2b bitstream %08x: %u rings, %u step units at %.1f MHz, nominal %.1f MH/s%s",
+	       d->label, d->build_id, s->rings, s->units, s->core_khz / 1000.0,
 	       (double) s->units * s->core_khz / STEPS_PER_NONCE / 1000.0, (feat & VU9P_FEAT_TUNE) ? ", tunable clock" : "");
 	return nd_stop(d);
 }
@@ -279,7 +279,7 @@ static int nd_hashes(struct vu9p_dev *d, uint64_t *done)
 	uint64_t c;
 	if (!s->running) { *done = 0; return 0; }
 	if (counter(d, &c)) return -1;
-	*done = ring0_done(s, c) * s->rings;
+	*done = ring0_done(s, c) * s->units / s->ring_len;	/* ring 0 is the longest ring */
 	return 0;
 }
 
@@ -448,8 +448,8 @@ static int selftest_batch(struct vu9p_dev *d, int *checked)
 		per_ring[h[k].ring]++;
 	}
 	secs = (t1.tv_sec - t0.tv_sec) + (t1.tv_usec - t0.tv_usec) / 1e6;
-	rate = secs > 0 ? (double)((c1 - c0) & NOID_CNT_MASK) * s->rings / secs : 0;
-	done = (c2 & NOID_CNT_MASK) * s->rings;       /* ring 0 started at 0 */
+	rate = secs > 0 ? (double)((c1 - c0) & NOID_CNT_MASK) * s->units / s->ring_len / secs : 0;
+	done = (c2 & NOID_CNT_MASK) * s->units / s->ring_len;       /* ring 0 started at 0 */
 	expect = done / 65536.0;
 	for (k = 0; k < (int) s->rings; k++) if (expect / s->rings >= 20 && per_ring[k] == 0) empty++;
 	fail = wrong || drops1 != drops0 || n >= 1200 || empty ||

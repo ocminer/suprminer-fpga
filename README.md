@@ -10,9 +10,9 @@ ZTEX uses USB. VU9P uses an explicitly selected, loopback-only JTAG-AXI bridge.
 A ZTEX Proxima (txid-blake2b) proof-of-concept bitstream is bundled; see
 "Proxima on ZTEX 1.15y" below. Faster images for ZTEX and other platforms are available on request.
 The host also contains Groestl, Myriad-Groestl, Blake256-8, BLAKE3,
-txid-blake2b (Proxima) and Poseidon2b (NOID, VU9P proof of concept, see
-"NOID (Parano1d, Poseidon2b) proof of concept") algorithm support; compatible
-images for those algorithms are not included.
+txid-blake2b (Proxima) and Poseidon2b (NOID) algorithm support. A VU9P NOID
+proof-of-concept bitstream is bundled (see "NOID (Parano1d, Poseidon2b) proof of
+concept"); images for the other algorithms are not included.
 
 One program, several board families and bitstreams: the board family is picked
 with `--fpga`, the bitstream with `--bitstream`, the algorithm with `-a`. The
@@ -81,7 +81,7 @@ their meaning:
 | sha3t | vu9p | `vu9p_sha3t.bit` (not bundled) | `platform/vu9p_sha3t.c` (BS1 register map; the `--vu9p` backend remains for the published proof of concept) |
 | proxima | ztex | `ztex_proxima.bit` (bundled proof of concept, 100 MHz) | `platform/ztex_proxima.c` |
 | proxima | vu9p | `vu9p_proxima.bit` (not bundled, available on request) | `platform/vu9p_proxima.c` |
-| noid | vu9p | `vu9p_noid.bit` (proof of concept, not bundled yet) | `platform/vu9p_noid.c` |
+| noid | vu9p | `vu9p_noid.bit` (bundled proof of concept, 72 step units) | `platform/vu9p_noid.c` |
 
 Device specs are given on the command line only: `host:port` connects to a
 bridge somebody already started, `jtag:SERIAL[:port]` makes the miner start one
@@ -238,10 +238,14 @@ reference in the coin's tower basis, checked by `noid_test` against the referenc
 vectors and against real mainnet blocks. Only fields 10 to 15 depend on the nonce, so the host computes
 the state after the first five permutations once per job and the FPGA runs the last three per nonce.
 
-The VU9P proof-of-concept image (build id `0x40ED0001`) has 3 search rings of 18 pipelined step units
-(54 units, one x^7 S-box each) at 400 MHz. A nonce needs 270 unit steps, so the expected rate is
-54 / 270 x 400 MHz = **80 MH/s per VU9P card**. The image is timing-clean in Vivado but **not yet
-validated on hardware**; run the self-test before anything else. It uses the same JTAG-AXI bridge,
+The bundled VU9P proof-of-concept image `bitstreams/vu9p_noid.bit` (build id `0x40ED0005`, XCVU9P-2L,
+SHA-256 `e8d05f4aef9a0f3973ab52be2ce75445430ba9e887c887fc64b2248765e7a13a`) has 6 search rings with
+72 pipelined step units in total (one x^7 S-box each; the rings differ in length). A nonce needs 270
+unit steps, so the rate is 72 / 270 x f: **106.7 MH/s at the 400 MHz default clock**. On the one
+BCU1525 card it was tested on (VCCINT 0.785 V) autotune settled at 458 MHz, **about 122 MH/s**
+by the clock, with no hardware errors, and the pool accepted all 93 shares of a 20-minute run. That
+is a single short test on one card: other cards, voltages and cooling will tune differently, so run the
+self-test first and let `--vu9p-autotune` find the clock. It uses the same JTAG-AXI bridge,
 direct mode and tunable-clock registers as the Proxima images (`--vu9p-clock-table`, `--vu9p-clock`,
 `--vu9p-autotune`).
 
@@ -258,7 +262,7 @@ recomputed on the host before it is submitted; a mismatch counts as a hardware e
 # program card 0 and run the built-in test: CPU known answers, the FPGA re-finding three real
 # mainnet block nonces (target 2^250, every hit and the ring-0 window checked against the host),
 # and a 2^240 batch on all rings with the measured rate
-./suprminer-fpga -a noid --fpga vu9p --device jtag:SERIAL --bitstream /path/to/noid.bit \
+./suprminer-fpga -a noid --fpga vu9p --device jtag:SERIAL --bitstream bitstreams/vu9p_noid.bit \
     --program --selftest
 
 # mine (the address is the payout address; the worker name is free)
