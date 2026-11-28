@@ -80,7 +80,7 @@ their meaning:
 | sha3t | ztex | `ztex_sha3.bit` | ZTEX USB backend |
 | sha3t | vu9p | `vu9p_sha3t.bit` (not bundled) | `platform/vu9p_sha3t.c` (BS1 register map; the `--vu9p` backend remains for the published proof of concept) |
 | proxima | ztex | `ztex_proxima.bit` (bundled proof of concept, 100 MHz) | `platform/ztex_proxima.c` |
-| proxima | vu9p | `vu9p_proxima.bit` (not bundled, available on request) | `platform/vu9p_proxima.c` |
+| proxima | vu9p | `vu9p_proxima.bit` (bundled: 15 cores, 487.5 MHz, about 7 GH/s per board; faster images on request) | `platform/vu9p_proxima.c` |
 | noid | vu9p | `vu9p_noid.bit` (bundled proof of concept, 72 step units) | `platform/vu9p_noid.c` |
 
 Device specs are given on the command line only: `host:port` connects to a
@@ -89,6 +89,10 @@ bridge somebody already started, `jtag:SERIAL[:port]` makes the miner start one
 loads the bitstream first; `--selftest` runs the algorithm's known-answer test
 on every device and exits. Tool paths: `--vivado-lab`, `--hw-server`
 (default 127.0.0.1:3121), `--tcl-dir`, `--log-dir`.
+
+**Faster bitstreams are available.** The bundled VU9P images for Proxima and NOID are free entry-level
+images, not the fastest ones that exist. Faster images for both are available on request: see the FPGA
+section of the pool's Start Mining page, https://proxi.suprnova.cc/StartMining.html#fpga.
 
 ### VU9P modes: bridge or direct
 
@@ -192,6 +196,34 @@ The miner never submits before the pool has sent a difficulty.
 # a running bridge by host:port
 ./suprminer-fpga -a proxima --fpga vu9p --device jtag:SERIAL0,jtag:SERIAL1,127.0.0.1:13402 ...
 ```
+
+The bundled VU9P image `bitstreams/vu9p_proxima.bit` (build id `0x50B2B087`, XCVU9P-2L, SHA-256
+`48e3ee1914ed9f42c5e5411988ca902a35eb6c00b82af84c2ea42a99bcb0e7e7`) has 15 BLAKE2b cores at a fixed
+487.5 MHz: **about 7 GH/s per board**. It was qualified at a core voltage of **0.785 V** (see "Core voltage
+(VCCINT)"); if the self-test fails, the voltage is the first thing to check. It works in bridge and in direct mode and mines
+ordinary and aligned-tail jobs. Faster images (about 10 GH/s per board) are available on request.
+
+#### Mining on the pool (proxi.suprnova.cc)
+
+The pool needs no registration: the login is your PROX address, a dot and a worker name; the password is `x`.
+Servers and regions are listed on https://proxi.suprnova.cc/StartMining.html (port 3355, SSL 3356).
+
+```sh
+# VU9P / BCU1525, bundled image, direct mode (SERIALA = cable serial plus channel letter A):
+# program and self-test, then mine
+./suprminer-fpga -a proxima --fpga vu9p --vu9p-mode direct --device SERIALA \
+    --bitstream bitstreams/vu9p_proxima.bit --program --selftest --vu9p-voltage 0
+./suprminer-fpga -a proxima --fpga vu9p --vu9p-mode direct --device SERIALA \
+    -u YOUR_ADDRESS.rig1 -p x --user-agent ProxiChorizo/2.0.0-fpga --proxima-aligned-tail --tmax 75 \
+    -o stratum+tcp://proxi.suprnova.cc:3355
+
+# ZTEX USB-FPGA 1.15y, bundled image: program and self-test every FPGA, then mine
+./suprminer-fpga -a proxima --fpga ztex --program --selftest
+./suprminer-fpga -a proxima --fpga ztex -u YOUR_ADDRESS.rig1 -p x \
+    -o stratum+tcp://proxi.suprnova.cc:3355
+```
+
+Do not mine before the self-test has passed. `hw_errors` in the status lines must stay at 0.
 
 `--kmin` limits the hit rate the board reports (default 2^27 per hit), `--tmax`
 is the thermal stop (default 85 C, resume 5 C lower). The miner prints the

@@ -15,6 +15,7 @@ PUBLIC_ASSETS = {
     "bitstreams/ztex_ufm1_15y1.bin": "911b8032a5e2381f1079b7469bd1838bcc8980e340b655476c12f2ab0835535d",
     "bitstreams/ztex_proxima.bit": "fa267619e7eeebe2b6f4d380c234b8fb5da8a19ad08c8bdcdc14ff88866b1e66",
     "bitstreams/vu9p_noid.bit": "e8d05f4aef9a0f3973ab52be2ce75445430ba9e887c887fc64b2248765e7a13a",
+    "bitstreams/vu9p_proxima.bit": "48e3ee1914ed9f42c5e5411988ca902a35eb6c00b82af84c2ea42a99bcb0e7e7",
     "proof_of_concept/vu9p/bc3_vu9p_bs1_300mhz.bit": "659ed0b524d3ed22567903e98fa26e9a7d0cfea87efb3e70c147db7442fe4cb2",
     "proof_of_concept/ztex_sha3_10core_90mhz.bit": "75517beca0628fcc315a8c30bb13797f6849ec77b4ed0a2c2ef8de618d08dda9",
 }
