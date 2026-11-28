@@ -205,8 +205,12 @@ ordinary and aligned-tail jobs. Faster images (about 10 GH/s per board) are avai
 
 #### Mining on the pool (proxi.suprnova.cc)
 
-The pool needs no registration: the login is your PROX address, a dot and a worker name; the password is `x`.
-Servers and regions are listed on https://proxi.suprnova.cc/StartMining.html (port 3355, SSL 3356).
+The login is the same as for a GPU miner. There is no registration and no token: the user is your PROX
+address, a dot and a worker name (`YOUR_ADDRESS.rig1`), the password is `x`, and the pool opens the account on
+the first connection. The address is your wallet's holder ID (64 hex characters, the `a/` in front is optional)
+or your SafeTrade PROX deposit address. A token from an earlier registration still works as the password.
+Use the plain stratum port 3355 (suprminer-fpga does not speak SSL); servers and regions are listed on
+https://proxi.suprnova.cc/StartMining.html.
 
 ```sh
 # VU9P / BCU1525, bundled image, direct mode (SERIALA = cable serial plus channel letter A):
