@@ -382,6 +382,7 @@ static void zb2b_status_line(struct vu9p_dev *d, char *buf, size_t len)
 	snprintf(buf, len, "hits %llu submitted %llu hw_errors %llu usb_errors %llu short_reads %llu", (unsigned long long) s->hits_total,
 	         (unsigned long long) s->submitted, (unsigned long long) d->hw_errors, (unsigned long long) s->usb_errors,
 	         (unsigned long long) s->short_reads);
+	d->clk_mhz = s->core_khz / 1000.0; d->ncores = s->ncores; d->hits = s->hits_total;
 }
 
 /* ---- self-test against the known-answer vectors (same procedure as the VU9P driver / the Python host) */

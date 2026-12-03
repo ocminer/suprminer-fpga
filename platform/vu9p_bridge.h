@@ -19,6 +19,7 @@
 #include <stdbool.h>
 #include <pthread.h>
 #include <sys/types.h>
+#include <sys/time.h>
 
 #define VU9P_MAX_DEVICES   128      /* ZTEX: one entry per FPGA (25 boards x 4) */
 #define VU9P_TRANSPORT_BRIDGE 0     /* host:port or jtag:SERIAL  -> vivado_lab JTAG-AXI bridge */
@@ -55,7 +56,20 @@ struct vu9p_dev {
 	uint64_t hw_errors;
 	double   hps;
 	void    *algo_state;            /* owned by the algorithm driver */
+
+	/* dashboard (--tui): written by the miner and stratum threads, plain reads by the render thread */
+	double   clk_mhz;               /* core clock, 0 = not known */
+	uint32_t ncores;                /* hash cores in the image, 0 = not known */
+	uint64_t hits;                  /* candidates found by the hardware */
+	uint32_t shares_ok, shares_bad; /* pool answers for this device */
+	struct timeval last_share_tv;
+	int      run_state;             /* VU9P_RUN_* */
 };
+
+#define VU9P_RUN_IDLE      0        /* no job loaded */
+#define VU9P_RUN_MINING    1
+#define VU9P_RUN_THERMAL   2        /* stopped by the thermal guard */
+#define VU9P_RUN_RECONNECT 3        /* bridge connection lost */
 
 struct vu9p_tools {
 	const char *vivado_lab;         /* vivado_lab executable (PATH lookup when no slash) */

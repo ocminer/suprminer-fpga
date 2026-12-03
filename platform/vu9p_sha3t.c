@@ -141,6 +141,7 @@ static void s3_status(struct vu9p_dev *d, char *buf, size_t len)
 	struct sha3t_state *s = (struct sha3t_state *) d->algo_state;
 	snprintf(buf, len, "found %llu submitted %llu hw_errors %llu", (unsigned long long) s->found_total,
 	         (unsigned long long) s->submitted, (unsigned long long) d->hw_errors);
+	d->hits = s->found_total;
 }
 
 const struct vu9p_algo_driver vu9p_sha3t_driver = {

@@ -57,7 +57,7 @@ operator. Never copy a command without replacing its placeholders.
 --nextjtag PATH        NextJTAG executable (default: nextjtag in PATH); --nextjtag-license FILE sets NEXTJTAG_LICENSE
 --selftest             Run the algorithm's known-answer test and exit
 --api-bind 0          Disable the optional miner API
---tui                 Interactive ZTEX device table and miner log
+--tui                 Interactive device table (ZTEX, VU9P) and miner log
 --help                Full command-line help
 ```
 
@@ -352,10 +352,12 @@ command when ready. For VU9P, confirm the bridge's successful owner STOP before
 closing the bridge or reprogramming a card, as described in its guide. Detaching
 tmux does not stop mining, and tmux does not restart a miner that exits.
 
-For ZTEX, add `--tui` to show the device table above the live log; **Q** exits
-and **PgUp/PgDn** scroll the device table. It requires a terminal. The public
-TUI's device table currently covers ZTEX boards; use the ordinary miner output
-for the VU9P proof of concept. Site-specific launchers and dashboards are not
+Add `--tui` to show the device table above the live log; **Q** exits and
+**PgUp/PgDn** scroll the device table. It requires a terminal; add
+`--log-file <file>` to keep the log on disk as well. VU9P boards and ZTEX b2b
+FPGAs get one row per device with image, cores, clock, GH/s, temperature,
+VCCINT, hits, accepted and rejected shares, hardware errors, state and the
+time since the last share. Site-specific launchers and dashboards are not
 included in this repository.
 
 For contributions and releases, follow the [public release boundary](PUBLICATION.md)

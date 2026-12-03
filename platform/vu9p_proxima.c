@@ -314,6 +314,7 @@ static void st_status(struct vu9p_dev *d, char *buf, size_t len)
 	         (unsigned long long) s->submitted, (unsigned long long) d->hw_errors);
 	if (s->tune_pos >= 0 && n > 0 && (size_t) n < len)
 		snprintf(buf + n, len - n, " clk %.1f MHz", s->core_khz / 1000.0);
+	d->clk_mhz = s->core_khz / 1000.0; d->ncores = s->ncores; d->hits = s->hits_total;
 }
 
 /* ---- self-test against the known-answer vectors (mirrors the host model test) */

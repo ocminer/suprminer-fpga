@@ -18,6 +18,11 @@ void tui_register_board(int board_idx, struct fpga_info *fpga);
 /* Per-FPGA share attribution, called from the stratum response path. */
 void tui_record_share(int board_idx, int fpga_idx, bool accepted);
 
+/* Devices of the generic driver thread (g_vu9p_devs: VU9P boards and ZTEX b2b
+ * FPGAs) tag their shares with TUI_VDEV_BASE + device index in work.dev_board. */
+#define TUI_VDEV_BASE 100000
+void tui_record_vdev_share(int dev_idx, bool accepted);
+
 /* Board serial/name for a registered board, or NULL. */
 const char *tui_board_name(int board_idx);
 

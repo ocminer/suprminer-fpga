@@ -1376,7 +1376,7 @@ static int share_result(int result, struct work *work, const char *reason)
 
 	global_hashrate = (uint64_t) hashrate;
 
-	if (use_colors)
+	if (use_colors && !opt_tui)   /* the dashboard colors the line itself; no escape codes in its log pane and log file */
 		sres = (result ? CL_GRN "yes!" : CL_RED "nooooo");
 	else
 		sres = (result ? "(yes!!!)" : "(nooooo)");
@@ -3158,7 +3158,9 @@ static bool stratum_handle_response(char *buf,
 			reject_reason = json_string_value(
 				json_object_get(err_val, "message"));
 		share_result(valid, NULL, reject_reason);
-		if (entry.board >= 0) {
+		if (entry.board >= TUI_VDEV_BASE) {
+			tui_record_vdev_share(entry.board - TUI_VDEV_BASE, valid);
+		} else if (entry.board >= 0) {
 			const char *bn = tui_board_name(entry.board);
 			tui_record_share(entry.board, entry.fpga, valid);
 			applog(LOG_NOTICE, "Share from %s FPGA %d %s",
@@ -8339,7 +8341,11 @@ static int ztex_driver_setup(void)
 
 static int vu9p_submit_cb(void *ctx, struct work *w)
 {
-	return submit_work((struct thr_info *) ctx, w) ? 0 : -1;
+	struct thr_info *thr = (struct thr_info *) ctx;
+	/* per-device A/R in the dashboard: the pool answer comes back with this tag (stratum submit map) */
+	w->dev_board = TUI_VDEV_BASE + thr->vu9p_card;
+	w->dev_fpga = 0;
+	return submit_work(thr, w) ? 0 : -1;
 }
 
 /* board thread: park for good once a stop was requested (cores stopped first) */
@@ -8383,6 +8389,7 @@ static void *vu9p_driver_thread(void *userdata)
 	applog(LOG_INFO, "%s: miner thread %d started, %s driver on %s", dev->label, thr_id, drv->name, dev->spec);
 	tl_vu9p_thread = 1;
 	__sync_fetch_and_add(&g_vu9p_threads, 1);
+	drv->status(dev, status, sizeof(status));   /* clock and core count for the dashboard before the first 30 s line */
 
 	while (1) {
 		bool fresh = false;
@@ -8390,9 +8397,11 @@ static void *vu9p_driver_thread(void *userdata)
 		int rc;
 
 		vu9p_park_if_stopping(dev, true);
+		dev->run_state = running ? VU9P_RUN_MINING : (hot ? VU9P_RUN_THERMAL : VU9P_RUN_IDLE);
 
 		if (dev->fd < 0) {
 			running = false; have_work = false;
+			dev->run_state = VU9P_RUN_RECONNECT;
 			applog(LOG_WARNING, "%s: bridge connection lost, reconnecting", dev->label);
 			vu9p_reconnect(dev);
 			continue;
