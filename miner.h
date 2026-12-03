@@ -2,7 +2,7 @@
 #define __MINER_H__
 
 #define PACKAGE_NAME "suprminer-fpga"
-#define PACKAGE_VERSION "1.0.1"
+#define PACKAGE_VERSION "1.0.2"
 
 #define USER_AGENT PACKAGE_NAME "/" PACKAGE_VERSION
 #define MAX_CPUS 16
