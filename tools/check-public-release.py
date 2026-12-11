@@ -14,6 +14,8 @@ PUBLIC_ASSETS = {
     "api/API.class": "5dd6c5a2f9d161756c1ce778f8835277928a47fdf739b3459689a30e079334f0",
     "bitstreams/ztex_ufm1_15y1.bin": "911b8032a5e2381f1079b7469bd1838bcc8980e340b655476c12f2ab0835535d",
     "bitstreams/ztex_proxima.bit": "fa267619e7eeebe2b6f4d380c234b8fb5da8a19ad08c8bdcdc14ff88866b1e66",
+    "bitstreams/ztex_proxima_zt.bit": "ab27e1ee1edfdcc2e773a870302e366a84f7b70407017bfc422357e205e09f5f",
+    "bitstreams/ztex_proxima_zt_1core.bit": "1ee618ca30ff92caf60d43602f6548f214ab44f51b217bf316c072e1c8c9d9c2",
     "bitstreams/vu9p_noid.bit": "e8d05f4aef9a0f3973ab52be2ce75445430ba9e887c887fc64b2248765e7a13a",
     "bitstreams/vu9p_proxima.bit": "48e3ee1914ed9f42c5e5411988ca902a35eb6c00b82af84c2ea42a99bcb0e7e7",
     "proof_of_concept/vu9p/bc3_vu9p_bs1_300mhz.bit": "659ed0b524d3ed22567903e98fa26e9a7d0cfea87efb3e70c147db7442fe4cb2",

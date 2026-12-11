@@ -8,7 +8,7 @@ The repository includes two BC3 (triple SHA3-256) proof-of-concept releases:
 
 ZTEX uses USB. VU9P uses an explicitly selected, loopback-only JTAG-AXI bridge.
 A ZTEX Proxima (txid-blake2b) proof-of-concept bitstream is bundled; see
-"Proxima on ZTEX 1.15y" below. Faster images for ZTEX and other platforms are available on request.
+"Proxima on ZTEX 1.15y" below. Faster aligned-tail-only ZTEX images (up to 53 MH/s per FPGA) are bundled as well; they need `--proxima-aligned-tail`. Faster images for other platforms are available on request.
 The host also contains Groestl, Myriad-Groestl, Blake256-8, BLAKE3,
 txid-blake2b (Proxima) and Poseidon2b (NOID) algorithm support. A VU9P NOID
 proof-of-concept bitstream is bundled (see "NOID (Parano1d, Poseidon2b) proof of
@@ -263,14 +263,33 @@ FX2 occasionally answers a readback with a short packet after the FPGA has alrea
 hit is lost. Every reported hit is re-hashed on the host before it is submitted. The 100 MHz image is the ceiling
 of this particular quarter-rate core on the LX150 (102 and 104 MHz failed timing; denser cores do not route).
 
-The ZTEX driver also runs aligned-tail-only images (build id `0x5B2Exxxx`): the host sends the BLAKE2b state that
-enters the first nonce-dependent step (`proxi_job_zt_state`), so the core skips the all-zero tail words and the
-constant part of round 0. Such images mine `proxima.aligned-tail.v1` jobs only; start them with
-`--proxima-aligned-tail`, otherwise they idle (the driver warns). `--selftest` then checks the aligned-tail
-vectors only.
+#### Faster ZTEX images: aligned-tail only (`--proxima-aligned-tail` required)
 
-Faster bitstreams, for the ZTEX boards as well as for other platforms (VU9P/BCU-1525 and others), are available
-on request; the bundled image is the proof of concept. Contact the repository owner.
+Two faster images mine **only** `proxima.aligned-tail.v1` jobs. The host sends the BLAKE2b state that enters the first
+nonce-dependent step (`proxi_job_zt_state`), so the core skips the all-zero tail words and the constant part of round 0.
+
+| File | Build id | Cores x clock | Rate per FPGA | Per quad board |
+|---|---|---|---|---|
+| `bitstreams/ztex_proxima_zt.bit` | `0x5B2E0300` | 2 x 80 MHz | 53 MH/s | about 212 MH/s |
+| `bitstreams/ztex_proxima_zt_1core.bit` | `0x5B2E0200` | 1 x 100 MHz | 33 MH/s | about 132 MH/s |
+| `bitstreams/ztex_proxima.bit` (above, all job layouts) | | 1 x 100 MHz | 25 MH/s | about 100 MH/s |
+
+**You must start the miner with `--proxima-aligned-tail`** when one of these images is loaded. Without the flag the
+pool sends ordinary jobs, the board skips them and idles (the driver prints a warning). Use the pool port that serves
+aligned-tail jobs (proxi.suprnova.cc does). Self-test first, then mine:
+
+```
+./suprminer-fpga -a proxima --fpga ztex --bitstream ztex_proxima_zt.bit --program --selftest
+./suprminer-fpga -a proxima --fpga ztex --bitstream ztex_proxima_zt.bit --program --proxima-aligned-tail \
+    --account my-account.json --worker rig1 --user-agent ProxiChorizo/2.0.1-fpga -o stratum+tcp://proxi.suprnova.cc:3355
+```
+
+The self-test checks the 8 aligned-tail vectors only; it must report PASS on every FPGA and `hw_errors` must stay at 0.
+`--program` is needed whenever the boards hold a different image (for example when switching from `ztex_proxima.bit`).
+The dual-core image draws more power than the single-core ones; if a board fails the self-test or produces hardware
+errors with it, use `ztex_proxima_zt_1core.bit`. Both were tested on 25 quad boards (100 FPGAs) without hardware errors.
+
+Faster bitstreams for other platforms (VU9P/BCU-1525 and others) are available on request. Contact the repository owner.
 
 ### NOID (Parano1d, Poseidon2b) proof of concept
 
