@@ -263,6 +263,12 @@ FX2 occasionally answers a readback with a short packet after the FPGA has alrea
 hit is lost. Every reported hit is re-hashed on the host before it is submitted. The 100 MHz image is the ceiling
 of this particular quarter-rate core on the LX150 (102 and 104 MHz failed timing; denser cores do not route).
 
+The ZTEX driver also runs aligned-tail-only images (build id `0x5B2Exxxx`): the host sends the BLAKE2b state that
+enters the first nonce-dependent step (`proxi_job_zt_state`), so the core skips the all-zero tail words and the
+constant part of round 0. Such images mine `proxima.aligned-tail.v1` jobs only; start them with
+`--proxima-aligned-tail`, otherwise they idle (the driver warns). `--selftest` then checks the aligned-tail
+vectors only.
+
 Faster bitstreams, for the ZTEX boards as well as for other platforms (VU9P/BCU-1525 and others), are available
 on request; the bundled image is the proof of concept. Contact the repository owner.
 

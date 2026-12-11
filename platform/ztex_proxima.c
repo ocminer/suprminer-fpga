@@ -39,10 +39,14 @@
 #define ZB2B_READ_TRIES   3
 #define ZB2B_SEND_TIMEOUT 2000
 #define ZB2B_READ_TIMEOUT 1000
+/* 0x5B2Exxxx: zero-tail (aligned-tail-only) images: mine proxima.aligned-tail.v1 jobs only; the frame carries the
+ * state entering round-0 G7 half 2 (proxi_job_zt_state) in the vi slot */
+#define ZB2B_IS_ZT(id)    (((id) & 0xFFFF0000u) == 0x5B2E0000u)
 
 struct zb2b_state {
 	uint32_t build_id, core_khz, ncores;
 	uint32_t gid_base;
+	int      zt;
 	struct proxi_job job;
 	uint8_t *prefix;
 	size_t   prefix_len;
@@ -233,6 +237,7 @@ static int zb2b_open(struct vu9p_dev *d)
 	s->ncores   = st[13];
 	s->cnt      = le_u64(st, 5);
 	d->build_id = s->build_id;
+	s->zt = ZB2B_IS_ZT(s->build_id);
 	if (s->ncores == 0 || s->core_khz == 0) {
 		applog(LOG_ERR, "%s: implausible status record (cores %u, core kHz %u)", d->label, s->ncores, s->core_khz);
 		return -1;
@@ -248,16 +253,20 @@ static int zb2b_open(struct vu9p_dev *d)
 	applog(LOG_INFO, "%s: proxima b2b bitstream %08x: %u core%s at %.2f MHz, nominal %.1f MH/s, gid base %u",
 	       d->label, s->build_id, s->ncores, s->ncores == 1 ? "" : "s", s->core_khz / 1000.0,
 	       s->ncores * s->core_khz / 1e3, s->gid_base);
+	if (s->zt)
+		applog(stratum_proxima_aligned_tail ? LOG_INFO : LOG_WARNING,
+		       "%s: aligned-tail-only image: mines proxima.aligned-tail.v1 jobs only%s", d->label,
+		       stratum_proxima_aligned_tail ? "" : " (start with --proxima-aligned-tail, otherwise it idles)");
 	return 0;
 }
 
-static void zb2b_build_frame(uint8_t *fr, const struct proxi_job *j, uint64_t kmask, uint64_t cnt_start, uint32_t gid_base, int ctrl)
+static void zb2b_build_frame(uint8_t *fr, const struct proxi_job *j, const uint64_t *vi, uint64_t kmask, uint64_t cnt_start, uint32_t gid_base, int ctrl)
 {
 	int i;
 	memset(fr, 0, ZB2B_FRAME_BYTES);
 	for (i = 0; i < 16; i++) put_le(fr + 8 * i, j->cst[i], 8);
 	for (i = 0; i < 16; i++) put_le(fr + 128 + 8 * i, j->M[i], 8);
-	for (i = 0; i < 16; i++) put_le(fr + 256 + 8 * i, j->vi[i], 8);
+	for (i = 0; i < 16; i++) put_le(fr + 256 + 8 * i, vi[i], 8);
 	put_le(fr + 384, j->cv[3], 8);
 	put_le(fr + 392, kmask, 8);
 	fr[400] = (uint8_t)(j->s1 & 0x3f);
@@ -269,7 +278,13 @@ static void zb2b_build_frame(uint8_t *fr, const struct proxi_job *j, uint64_t km
 static int zb2b_load(struct vu9p_dev *d, const struct proxi_job *j, uint64_t kmask, uint64_t cnt_start, uint32_t gid_base)
 {
 	uint8_t fr[ZB2B_FRAME_BYTES];
-	zb2b_build_frame(fr, j, kmask, cnt_start, gid_base, ZB2B_CTRL_RUN | ZB2B_CTRL_FLUSH);
+	uint64_t vz[16];
+	const uint64_t *vi = j->vi;
+	if (ST(d)->zt) {            /* zero-tail image: state entering its first stage instead of the round-0 input */
+		if (proxi_job_zt_state(j, vz)) return -1;
+		vi = vz;
+	}
+	zb2b_build_frame(fr, j, vi, kmask, cnt_start, gid_base, ZB2B_CTRL_RUN | ZB2B_CTRL_FLUSH);
 	if (zb2b_send_frame(d, fr)) return -1;
 	ST(d)->cnt_at_load = cnt_start & ZB2B_CNT40_MASK;
 	ST(d)->cnt = ST(d)->cnt_at_load;
@@ -300,6 +315,12 @@ static int zb2b_start(struct vu9p_dev *d, const struct work *w)
 		zb2b_stop(d);
 		return 1;
 	}
+	if (s->zt && !proxi_is_aligned_tail(w->proxi_prefix, w->proxi_prefix_len)) {
+		applog(LOG_WARNING, "%s: job %s: ordinary layout (prefix_len %zu) on an aligned-tail-only image, skipped",
+		       d->label, w->job_id, w->proxi_prefix_len);
+		zb2b_stop(d);
+		return 1;
+	}
 	free(s->prefix);
 	s->prefix = (uint8_t *) malloc(w->proxi_prefix_len);
 	if (!s->prefix) return -1;
@@ -310,8 +331,9 @@ static int zb2b_start(struct vu9p_dev *d, const struct work *w)
 	s->k_hw = k > opt_vu9p_kmin ? k : opt_vu9p_kmin;
 	if (zb2b_load(d, &s->job, proxi_kmask(s->k_hw), 0, s->gid_base)) return -1;
 	s->running = 1;
-	applog(LOG_INFO, "%s: job %s slot %u prefix_len %zu shape W=%d r=%d k_pool=%d k_hw=%d ttl=%.0fs%s",
-	       d->label, w->job_id, w->proxi_slot, s->prefix_len, s->job.W, s->job.r, s->k_pool, s->k_hw, w->proxi_ttl,
+	applog(LOG_INFO, "%s: job %s slot %u prefix_len %zu%s shape W=%d r=%d k_pool=%d k_hw=%d ttl=%.0fs%s",
+	       d->label, w->job_id, w->proxi_slot, s->prefix_len,
+	       proxi_is_aligned_tail(s->prefix, s->prefix_len) ? " aligned-tail" : "", s->job.W, s->job.r, s->k_pool, s->k_hw, w->proxi_ttl,
 	       w->proxi_clean ? " clean" : "");
 	return 0;
 }
@@ -400,7 +422,8 @@ static int zb2b_selftest(struct vu9p_dev *d)
 		proxi_vector_prefix(v, prefix);
 		hex2bin(en1, v->en1_hex, 2); hex2bin(en2, v->en2_hex, 6); hex2bin(exp, v->hash_hex, 32);
 		C = proxi_c48_from_en2(en2);
-		if (proxi_job_init(&job, prefix, v->prefix_len, en1) || job.straddle) { skipped++; continue; }
+		if (proxi_job_init(&job, prefix, v->prefix_len, en1) || job.straddle ||
+		    (s->zt && !proxi_is_aligned_tail(prefix, v->prefix_len))) { skipped++; continue; }
 		/* kmask 0: every attempt hits; the FIFO captures the first attempts, which must be C, C+1, ... per
 		 * core, each with the right digest tail */
 		if (zb2b_load(d, &job, 0, C & ZB2B_CNT40_MASK, (uint32_t)(C >> 40))) return -1;
@@ -422,6 +445,9 @@ static int zb2b_selftest(struct vu9p_dev *d)
 	{	/* search test: k = 10 over a short window, the hit set must equal the host's */
 		const struct proxi_vector *v = &proxi_vectors[0];
 		int n, k, wrong = 0, missing = 0, gid;
+		if (s->zt)   /* aligned-tail-only image: search on an aligned-tail vector (504 bytes) */
+			for (k = 0; k < proxi_nvectors; k++)
+				if (proxi_vectors[k].rule == 2 && proxi_vectors[k].prefix_len == 504) { v = &proxi_vectors[k]; break; }
 		proxi_vector_prefix(v, prefix); hex2bin(en1, v->en1_hex, 2);
 		proxi_job_init(&job, prefix, v->prefix_len, en1);
 		if (zb2b_load(d, &job, proxi_kmask(10), 0, 0)) return -1;
@@ -450,8 +476,8 @@ static int zb2b_selftest(struct vu9p_dev *d)
 		fails += (wrong > 0) + (missing > 0);
 	}
 	zb2b_stop(d);
-	applog(fails ? LOG_ERR : LOG_INFO, "%s: proxima SELFTEST %s: %d attempts verified against the host hash, %d failures, %d straddle vectors skipped",
-	       d->label, fails ? "FAIL" : "PASS", checked, fails, skipped);
+	applog(fails ? LOG_ERR : LOG_INFO, "%s: proxima SELFTEST %s: %d attempts verified against the host hash, %d failures, %d vectors skipped (straddle%s)",
+	       d->label, fails ? "FAIL" : "PASS", checked, fails, skipped, s->zt ? " or not aligned-tail" : "");
 	return fails ? -1 : 0;
 }
 
